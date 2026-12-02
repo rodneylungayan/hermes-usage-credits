@@ -39,6 +39,7 @@
       openrouter: "OpenRouter",
       nous: "Nous Portal",
       "xai-oauth": "xAI (Grok)",
+      zai: "Z.AI",
       unknown: "Unknown provider"
     };
     return names[id] || id;
