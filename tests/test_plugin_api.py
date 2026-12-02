@@ -5,12 +5,23 @@ No real accounts are touched: the hermes runner is mocked.
 import importlib.util
 import json
 import pathlib
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("plugin_api", ROOT / "dashboard" / "plugin_api.py")
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
+
+_real_collect = api.collect_credits
+
+
+def _collect(runner, read_rows=lambda: []):
+    """Tests never read the real Hermes session history unless they pass rows."""
+    return _real_collect(runner, read_rows)
+
+
+api.collect_credits = _collect
 
 AUTH_LIST = """anthropic (1 credentials):
   #1  sample-login-a       oauth   id=aaa111 priority=0 sample <-
@@ -156,6 +167,54 @@ class CollectCredits(unittest.TestCase):
         out = api.collect_credits(run)
         self.assertFalse(out["authOk"])
         self.assertEqual(out["cards"], [])
+
+
+NOW2 = 1_800_000_000.0
+
+
+def hrows():
+    day = 86400
+    return [
+        {"started_at": NOW2 - 3600, "billing_provider": "anthropic", "input_tokens": 600, "output_tokens": 200, "estimated_cost_usd": 0.5},
+        {"started_at": NOW2 - 2 * day, "billing_provider": "xai", "input_tokens": 150, "output_tokens": 50, "estimated_cost_usd": None},
+        {"started_at": NOW2 - 20 * day, "billing_provider": "anthropic", "input_tokens": 900, "output_tokens": 100, "estimated_cost_usd": 1.0},
+    ]
+
+
+class HermesUsage(unittest.TestCase):
+    def cards(self):
+        return [{"provider": "anthropic"}, {"provider": "xai-oauth"}, {"provider": "nous"}]
+
+    def test_attaches_use_and_share(self):
+        cards = self.cards()
+        api.attach_hermes_usage(cards, hrows(), NOW2)
+        a, x, n = (c["hermes"] for c in cards)
+        self.assertEqual(a["7d"], {"sessions": 1, "tokens": 800, "costUsd": 0.5, "sharePct": 80.0})
+        self.assertEqual(a["30d"]["tokens"], 1800)  # includes the 20-day-old session
+        self.assertEqual(x["7d"]["tokens"], 200)    # "xai" billing name maps to the xai-oauth login
+        self.assertEqual(x["7d"]["sharePct"], 20.0)
+        self.assertEqual(n["7d"], {"sessions": 0, "tokens": 0, "costUsd": 0.0, "sharePct": 0.0})
+
+    def test_no_history_gives_zero_not_error(self):
+        cards = self.cards()
+        api.attach_hermes_usage(cards, [], NOW2)
+        self.assertEqual(cards[0]["hermes"]["7d"]["sharePct"], 0.0)
+
+    def test_collect_includes_hermes_use_on_cards_without_limits(self):
+        out = api.collect_credits(fake_runner({"anthropic": (0, USAGE_OK)}), read_rows=lambda: [
+            {"started_at": time.time() - 60, "billing_provider": "xai-oauth", "input_tokens": 10, "output_tokens": 5, "estimated_cost_usd": 0.0}])
+        by = {c["provider"]: c for c in out["cards"]}
+        self.assertEqual(by["xai-oauth"]["status"], "unsupported")
+        self.assertEqual(by["xai-oauth"]["hermes"]["7d"]["tokens"], 15)
+        self.assertTrue(out["hermesUsageOk"])
+
+    def test_unreadable_history_keeps_limits(self):
+        def boom():
+            raise RuntimeError("db locked")
+        out = api.collect_credits(fake_runner({"anthropic": (0, USAGE_OK)}), read_rows=boom)
+        self.assertFalse(out["hermesUsageOk"])
+        self.assertEqual({c["provider"]: c["status"] for c in out["cards"]}["anthropic"], "ok")
+        self.assertEqual(out["cards"][0]["hermes"]["7d"]["tokens"], 0)
 
 
 class Sorting(unittest.TestCase):

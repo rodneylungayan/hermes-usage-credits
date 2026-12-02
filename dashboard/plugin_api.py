@@ -215,8 +215,47 @@ _cache: dict[str, Any] = {"at": 0.0, "value": None}
 _lock: Optional[asyncio.Lock] = None
 
 
-def collect_credits(runner: Runner = run_hermes) -> dict[str, Any]:
+HERMES_RANGES = {"7d": 7, "30d": 30}
+_PROVIDER_ALIAS = {"xai": "xai-oauth"}  # billing names that mean a login Hermes lists under another id
+
+
+def hermes_usage_by_provider(rows: list[dict[str, Any]], now: Optional[float] = None) -> dict[str, Any]:
+    """What Hermes itself used, per provider: {range: {provider: {sessions, tokens, costUsd}}} + totals."""
+    out: dict[str, Any] = {}
+    for label, days in HERMES_RANGES.items():
+        agg = aggregate_usage(rows, days, now)
+        per: dict[str, dict[str, Any]] = {}
+        for p in agg["providers"]:
+            name = _PROVIDER_ALIAS.get(p["provider"], p["provider"])
+            cur = per.setdefault(name, {"sessions": 0, "tokens": 0, "costUsd": 0.0})
+            cur["sessions"] += p["sessions"]
+            cur["tokens"] += p["tokens"]
+            cur["costUsd"] = round(cur["costUsd"] + p["costUsd"], 4)
+        out[label] = {"providers": per, "totalTokens": agg["totals"]["tokens"]}
+    return out
+
+
+def attach_hermes_usage(cards: list[dict[str, Any]], rows: list[dict[str, Any]], now: Optional[float] = None) -> None:
+    """Adds card["hermes"] = {range: {sessions, tokens, costUsd, sharePct}} to every card.
+
+    sharePct is this provider's share of everything Hermes used in that range. It is
+    Hermes' own recorded use, not an account limit, and the page labels it that way.
+    """
+    usage = hermes_usage_by_provider(rows, now)
+    for c in cards:
+        c["hermes"] = {}
+        for label, block in usage.items():
+            mine = block["providers"].get(c["provider"], {"sessions": 0, "tokens": 0, "costUsd": 0.0})
+            total = block["totalTokens"]
+            c["hermes"][label] = {
+                **mine,
+                "sharePct": round(100.0 * mine["tokens"] / total, 1) if total else 0.0,
+            }
+
+
+def collect_credits(runner: Runner = run_hermes, read_rows: Callable[[], list[dict[str, Any]]] = None) -> dict[str, Any]:
     """Blocking. Run it in a worker thread."""
+    read_rows = read_rows or read_session_rows
     code, text = runner(["auth", "list"], USAGE_TIMEOUT_S)
     providers = parse_auth_list(text) if code == 0 else {}
     limited = parse_auth_limited(text) if code == 0 else {}
@@ -239,10 +278,17 @@ def collect_credits(runner: Runner = run_hermes) -> dict[str, Any]:
             for p, fut in futures.items():
                 c, out = fut.result()
                 cards.append(build_card(p, todo[p], c, out))
+    try:
+        rows = read_rows()
+        hermes_ok = True
+    except Exception:  # history unreadable: limits still show, the usage bars say so
+        rows, hermes_ok = [], False
+    attach_hermes_usage(cards, rows)
     return {
         "source": "hermes",
         "fetchedAt": time.time(),
         "authOk": code == 0,
+        "hermesUsageOk": hermes_ok,
         "cards": sort_cards(cards),
     }
 
@@ -266,7 +312,8 @@ def demo_credits() -> dict[str, Any]:
          "reason": "Hermes gave no limit data for this provider. It may not support it, or the read failed. Check with: hermes usage --provider xai-oauth"},
         build_limited_card("zai", "1h 20m"),
     ]
-    return {"source": "demo", "fetchedAt": now, "authOk": True, "cards": sort_cards(cards)}
+    attach_hermes_usage(cards, _demo_rows(30, now), now)
+    return {"source": "demo", "fetchedAt": now, "authOk": True, "hermesUsageOk": True, "cards": sort_cards(cards)}
 
 
 @router.get("/credits")
@@ -344,14 +391,19 @@ def read_session_rows(max_rows: int = 5000) -> list[dict[str, Any]]:
     return rows
 
 
+def _demo_rows(days: int, now: float) -> list[dict[str, Any]]:
+    names = ["anthropic", "openai-codex", "openrouter", "xai-oauth"]
+    return [
+        {"started_at": now - i * 28800 - 600, "billing_provider": names[i % 4],
+         "input_tokens": 40000 + (i * 7919) % 90000, "output_tokens": 6000 + (i * 1237) % 20000,
+         "estimated_cost_usd": 0.0 if i % 4 == 1 else 0.12 + (i % 5) * 0.07}
+        for i in range(days * 3)
+    ]
+
+
 def demo_usage(days: int) -> dict[str, Any]:
     now = time.time()
-    rows = []
-    for i in range(days * 3):
-        rows.append({"started_at": now - i * 28800 - 600, "billing_provider": ["anthropic", "openai-codex", "openrouter"][i % 3],
-                     "input_tokens": 40000 + (i * 7919) % 90000, "output_tokens": 6000 + (i * 1237) % 20000,
-                     "estimated_cost_usd": 0.0 if i % 3 == 1 else 0.12 + (i % 5) * 0.07})
-    return aggregate_usage(rows, days, now)
+    return aggregate_usage(_demo_rows(days, now), days, now)
 
 
 @router.get("/usage")

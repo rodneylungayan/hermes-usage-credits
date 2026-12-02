@@ -83,7 +83,45 @@ function Bar({ w }) {
   })
 }
 
-function Card({ c }) {
+// What Hermes itself used for one provider (its own session history). Recorded use, not an
+// account limit, so the bar is a share of all Hermes use, never "% left".
+function hermesSummary(h) {
+  if (!h || !h['7d'] || !h['30d']) return null
+  const w = h['7d']
+  const m = h['30d']
+  if (m.tokens === 0) return { empty: true, barPct: 0 }
+  return {
+    empty: false,
+    barPct: w.tokens > 0 ? Math.max(2, w.sharePct) : 0,
+    line7: `${w.sharePct}% of Hermes use · ${w.sessions} sessions · ${tokens(w.tokens)} tokens · $${w.costUsd.toFixed(2)}`,
+    line30: `30 days: ${m.sessions} sessions · ${tokens(m.tokens)} tokens · $${m.costUsd.toFixed(2)}`
+  }
+}
+
+function HermesUse({ c, ok }) {
+  if (!ok) return jsx('div', { style: S.muted, children: 'Hermes session history could not be read.' })
+  const s = hermesSummary(c.hermes)
+  if (!s) return null
+  return jsxs('div', {
+    style: { borderTop: '1px dashed var(--ui-stroke-secondary)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 3 },
+    children: [
+      jsxs('div', {
+        style: { display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' },
+        children: [jsx('span', { style: { color: 'var(--ui-text-secondary)' }, children: 'Used by Hermes · 7 days' }), s.empty ? jsx('span', { style: S.muted, children: 'none recorded' }) : null]
+      }),
+      jsx('div', {
+        style: { height: 8, borderRadius: 999, background: 'var(--ui-stroke-secondary)', overflow: 'hidden' },
+        children: jsx('div', { style: { height: '100%', width: `${s.barPct}%`, background: 'var(--ui-accent)', borderRadius: 999 } })
+      }),
+      s.empty
+        ? jsx('div', { style: S.muted, children: 'No Hermes sessions recorded for this provider in the last 30 days.' })
+        : jsx('div', { style: S.muted, children: s.line7 }),
+      s.empty ? null : jsx('div', { style: S.muted, children: s.line30 })
+    ]
+  })
+}
+
+function Card({ c, hermesOk }) {
   const bad = c.status === 'limited' || c.status === 'error'
   return jsxs('div', {
     style: S.box,
@@ -106,7 +144,8 @@ function Card({ c }) {
             },
             children: c.reason || 'No data.'
           }),
-      c.status === 'ok' && c.notes && c.notes.length ? jsx('div', { style: S.muted, children: c.notes.join(' ') }) : null
+      c.status === 'ok' && c.notes && c.notes.length ? jsx('div', { style: S.muted, children: c.notes.join(' ') }) : null,
+      jsx(HermesUse, { c, ok: hermesOk })
     ]
   })
 }
@@ -141,7 +180,7 @@ function Limits({ ctx }) {
       d && d.authOk === false ? jsx('div', { style: { color: COLORS.low }, children: 'Could not read the Hermes login list. Run `hermes auth list` to check.' }) : null,
       jsx('div', {
         style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 },
-        children: ((d && d.cards) || []).map(c => jsx(Card, { c }, c.provider))
+        children: ((d && d.cards) || []).map(c => jsx(Card, { c, hermesOk: !d || d.hermesUsageOk !== false }, c.provider))
       })
     ]
   })

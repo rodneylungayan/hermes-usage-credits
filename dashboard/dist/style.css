@@ -17,6 +17,8 @@
 .huc-track { height: 8px; background: var(--color-muted); border-radius: 999px; overflow: hidden; }
 .huc-fill { height: 100%; border-radius: 999px; }
 .huc-reset { font-size: .72rem; color: var(--color-muted-foreground); margin-top: .2rem; }
+.huc-hermes { border-top: 1px dashed var(--color-border); padding-top: .65rem; display: flex; flex-direction: column; gap: .15rem; }
+.huc-bg-hermes { background: var(--color-ring); }
 .huc-ok { color: #3fb97a; } .huc-mid { color: #e0a93b; } .huc-low { color: #e5534b; }
 .huc-bg-ok { background: #3fb97a; } .huc-bg-mid { background: #e0a93b; } .huc-bg-low { background: #e5534b; }
 .huc-warn { font-size: .85rem; padding: .6rem .75rem; border-left: 3px solid #e0a93b; background: var(--color-muted); }

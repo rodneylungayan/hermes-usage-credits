@@ -50,6 +50,15 @@ def render(data: dict) -> str:
                 lines.append(f"  note: {n}")
         else:
             lines.append(f"  [{c['status']}] {c['reason']}")
+        h = c.get("hermes") or {}
+        if not data.get("hermesUsageOk", True):
+            lines.append("  used by Hermes: session history could not be read")
+        elif h.get("30d", {}).get("tokens"):
+            w, m = h["7d"], h["30d"]
+            lines.append(f"  used by Hermes (7d): {w['sharePct']}% of Hermes use, {w['sessions']} sessions, {w['tokens']:,} tokens, ${w['costUsd']:.2f}")
+            lines.append(f"  used by Hermes (30d): {m['sessions']} sessions, {m['tokens']:,} tokens, ${m['costUsd']:.2f}")
+        elif h:
+            lines.append("  used by Hermes: none recorded in the last 30 days")
         lines.append("")
     return "\n".join(lines).rstrip()
 
