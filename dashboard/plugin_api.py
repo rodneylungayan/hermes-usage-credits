@@ -37,6 +37,7 @@ STATUS_OK = "ok"
 STATUS_UNSUPPORTED = "unsupported"
 STATUS_UNVERIFIED = "unverified"
 STATUS_ERROR = "error"
+STATUS_LIMITED = "limited"
 
 # Runner: (args) -> (exit_code, stdout). Replaced in tests.
 Runner = Callable[[list[str], int], tuple[int, str]]
@@ -85,6 +86,27 @@ def parse_auth_list(text: str) -> dict[str, int]:
     return found
 
 
+_LIMITED = re.compile(r"rate-limited\s+(?P<why>[\w-]+)\s+\((?P<code>\d+)\)(?:\s+\((?P<left>[\w ]+?) left\))?")
+
+
+def parse_auth_limited(text: str) -> dict[str, Optional[str]]:
+    """Providers whose (only) login Hermes has marked rate-limited -> time left, e.g. "2h 52m".
+
+    Hermes sets this flag itself after a 429. Labels are ignored on purpose.
+    """
+    found: dict[str, Optional[str]] = {}
+    current = None
+    for line in text.splitlines():
+        m = _AUTH_HEADER.match(line.strip())
+        if m:
+            current = m.group("provider")
+            continue
+        lim = _LIMITED.search(line)
+        if current and lim:
+            found[current] = lim.group("left")
+    return found
+
+
 def _parse_iso(value: Any) -> Optional[float]:
     if not isinstance(value, str) or not value:
         return None
@@ -126,7 +148,10 @@ def build_card(provider: str, credentials: int, code: int, stdout: str) -> dict[
         return card
     if code != 0:
         card["status"] = STATUS_UNSUPPORTED
-        card["reason"] = "Hermes has no limit data for this provider (not supported, or the login can't read it)."
+        card["reason"] = (
+            "Hermes gave no limit data for this provider. It may not support it, or the "
+            f"read failed. Check with: hermes usage --provider {provider}"
+        )
         return card
     try:
         data = json.loads(stdout)
@@ -162,7 +187,18 @@ def build_card(provider: str, credentials: int, code: int, stdout: str) -> dict[
     return card
 
 
+def build_limited_card(provider: str, left: Optional[str]) -> dict[str, Any]:
+    back = f" It should be back in about {left}." if left else ""
+    return {
+        "provider": provider, "status": STATUS_LIMITED, "plan": None, "windows": [], "notes": [],
+        "credentials": 1,
+        "reason": "Out of quota right now: Hermes marked this login as rate-limited (usage limit reached)." + back,
+    }
+
+
 def _lowest(card: dict[str, Any]) -> float:
+    if card["status"] == STATUS_LIMITED:
+        return -1.0  # most urgent: show first
     if card["status"] != STATUS_OK or not card["windows"]:
         return 1e9
     return min(w["pctLeft"] for w in card["windows"])
@@ -183,11 +219,14 @@ def collect_credits(runner: Runner = run_hermes) -> dict[str, Any]:
     """Blocking. Run it in a worker thread."""
     code, text = runner(["auth", "list"], USAGE_TIMEOUT_S)
     providers = parse_auth_list(text) if code == 0 else {}
+    limited = parse_auth_limited(text) if code == 0 else {}
     cards: list[dict[str, Any]] = []
-    todo = {p: n for p, n in providers.items() if n == 1}
+    todo = {p: n for p, n in providers.items() if n == 1 and p not in limited}
     for p, n in providers.items():
         if n != 1:
             cards.append(build_card(p, n, 0, ""))
+        elif p in limited:
+            cards.append(build_limited_card(p, limited[p]))
     # Parallel fetch: each call takes several seconds.
     from concurrent.futures import ThreadPoolExecutor
 

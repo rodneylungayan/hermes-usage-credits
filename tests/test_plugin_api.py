@@ -60,6 +60,36 @@ class ParseAuth(unittest.TestCase):
         self.assertEqual(api.parse_auth_list(""), {})
 
 
+LIMITED_AUTH = """openai-codex (1 credentials):
+  #1  sample-login-a oauth   id=aaa111 priority=0 loopback_pkce rate-limited usage_limit_reached (429) (2h 52m left)
+
+anthropic (1 credentials):
+  #1  sample-login-b oauth   id=bbb222 priority=0 sample <-
+"""
+
+
+class RateLimited(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(api.parse_auth_limited(LIMITED_AUTH), {"openai-codex": "2h 52m"})
+        self.assertEqual(api.parse_auth_limited(AUTH_LIST), {})
+
+    def test_limited_card_has_no_numbers_and_is_first(self):
+        run = fake_runner({"anthropic": (0, USAGE_OK)}, auth=LIMITED_AUTH)
+        out = api.collect_credits(run)
+        first = out["cards"][0]
+        self.assertEqual(first["provider"], "openai-codex")
+        self.assertEqual(first["status"], "limited")
+        self.assertEqual(first["windows"], [])
+        self.assertIn("2h 52m", first["reason"])
+        # No pointless usage call for a login Hermes already marked as out of quota.
+        self.assertNotIn("openai-codex", [a[2] for a in run.calls if a[0] == "usage"])
+
+    def test_limited_output_has_no_label(self):
+        out = json.dumps(api.collect_credits(fake_runner({}, auth=LIMITED_AUTH)))
+        for secret in ("sample-login-a", "aaa111", "sample-login-b"):
+            self.assertNotIn(secret, out)
+
+
 class BuildCard(unittest.TestCase):
     def test_ok_converts_used_to_left(self):
         c = api.build_card("anthropic", 1, 0, USAGE_OK)

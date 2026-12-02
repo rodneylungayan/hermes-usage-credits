@@ -20,7 +20,7 @@
 .huc-ok { color: #3fb97a; } .huc-mid { color: #e0a93b; } .huc-low { color: #e5534b; }
 .huc-bg-ok { background: #3fb97a; } .huc-bg-mid { background: #e0a93b; } .huc-bg-low { background: #e5534b; }
 .huc-warn { font-size: .85rem; padding: .6rem .75rem; border-left: 3px solid #e0a93b; background: var(--color-muted); }
-.huc-warn-error { border-left-color: #e5534b; }
+.huc-warn-error, .huc-warn-limited { border-left-color: #e5534b; }
 .huc-warn-unsupported { border-left-color: var(--color-border); color: var(--color-muted-foreground); }
 .huc-notes { font-size: .75rem; color: var(--color-muted-foreground); }
 .huc-ranges { display: flex; gap: .25rem; }
