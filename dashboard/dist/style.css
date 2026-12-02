@@ -1,0 +1,41 @@
+/* hermes-usage-credits. Uses the dashboard's theme variables so it follows the active theme. */
+.huc-page { display: flex; flex-direction: column; gap: 1rem; }
+.huc-tabs { display: flex; gap: .5rem; border-bottom: 1px solid var(--color-border); }
+.huc-tab { padding: .5rem 1rem; background: none; border: 0; color: var(--color-muted-foreground); cursor: pointer; border-bottom: 2px solid transparent; }
+.huc-tab-on { color: var(--color-foreground); border-bottom-color: var(--color-ring); }
+.huc-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.huc-hint { font-size: .8rem; color: var(--color-muted-foreground); }
+.huc-demo { font-size: .8rem; padding: .35rem .6rem; border: 1px dashed var(--color-ring); margin-bottom: .75rem; width: fit-content; }
+.huc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+.huc-card { border: 1px solid var(--color-border); background: var(--color-card); color: var(--color-card-foreground); padding: 1rem; border-radius: var(--radius, .5rem); display: flex; flex-direction: column; gap: .75rem; }
+.huc-card-head { display: flex; justify-content: space-between; align-items: center; }
+.huc-title { font-weight: 600; }
+.huc-plan { font-size: .7rem; padding: .1rem .5rem; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-muted-foreground); }
+.huc-row-top { display: flex; justify-content: space-between; font-size: .85rem; margin-bottom: .25rem; }
+.huc-label { color: var(--color-muted-foreground); }
+.huc-pct { font-weight: 600; }
+.huc-track { height: 8px; background: var(--color-muted); border-radius: 999px; overflow: hidden; }
+.huc-fill { height: 100%; border-radius: 999px; }
+.huc-reset { font-size: .72rem; color: var(--color-muted-foreground); margin-top: .2rem; }
+.huc-ok { color: #3fb97a; } .huc-mid { color: #e0a93b; } .huc-low { color: #e5534b; }
+.huc-bg-ok { background: #3fb97a; } .huc-bg-mid { background: #e0a93b; } .huc-bg-low { background: #e5534b; }
+.huc-warn { font-size: .85rem; padding: .6rem .75rem; border-left: 3px solid #e0a93b; background: var(--color-muted); }
+.huc-warn-error { border-left-color: #e5534b; }
+.huc-warn-unsupported { border-left-color: var(--color-border); color: var(--color-muted-foreground); }
+.huc-notes { font-size: .75rem; color: var(--color-muted-foreground); }
+.huc-ranges { display: flex; gap: .25rem; }
+.huc-range { padding: .25rem .75rem; border: 1px solid var(--color-border); background: none; color: var(--color-muted-foreground); cursor: pointer; border-radius: var(--radius, .5rem); }
+.huc-range-on { color: var(--color-foreground); border-color: var(--color-ring); }
+.huc-stats { display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+.huc-stat { border: 1px solid var(--color-border); background: var(--color-card); padding: .75rem 1.25rem; border-radius: var(--radius, .5rem); min-width: 120px; }
+.huc-stat-n { font-size: 1.5rem; font-weight: 600; }
+.huc-stat-l { font-size: .75rem; color: var(--color-muted-foreground); }
+.huc-chart { display: flex; align-items: flex-end; gap: 4px; height: 140px; margin-bottom: 1.25rem; padding: .5rem; border: 1px solid var(--color-border); border-radius: var(--radius, .5rem); }
+.huc-col { flex: 1; min-width: 6px; max-width: 48px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.huc-colbar { width: 100%; background: var(--color-ring); border-radius: 3px 3px 0 0; }
+.huc-colday { font-size: .6rem; color: var(--color-muted-foreground); margin-top: 2px; }
+.huc-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.huc-table th, .huc-table td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--color-border); }
+.huc-table th { color: var(--color-muted-foreground); font-weight: 500; }
+.huc-pill { font-size: .75rem; font-weight: 600; padding: .15rem .6rem; border-radius: 999px; border: 1px solid currentColor; text-decoration: none; }
+.huc-pill-ok { color: #3fb97a; } .huc-pill-mid { color: #e0a93b; } .huc-pill-low { color: #e5534b; }

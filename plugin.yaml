@@ -1,0 +1,4 @@
+name: hermes-usage-credits
+version: 0.1.0
+description: "How much is left on each AI account Hermes is logged in to (% left and reset times), plus a usage view, as a dashboard tab. Reads limits through Hermes' own `hermes usage` command; never reads or returns credentials."
+author: Rodney Lungayan

@@ -1,0 +1,12 @@
+{
+  "name": "hermes-usage-credits",
+  "label": "Credits",
+  "description": "How much is left on each AI account Hermes is logged in to, plus a usage view. Never shows a number it can't tie to the account.",
+  "icon": "Activity",
+  "version": "0.1.0",
+  "tab": { "path": "/credits", "position": "after:analytics" },
+  "slots": ["header-right"],
+  "entry": "dist/index.js",
+  "css": "dist/style.css",
+  "api": "plugin_api.py"
+}
