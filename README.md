@@ -2,7 +2,7 @@
 
 See how much is left on each AI account your [Hermes Agent](https://github.com/NousResearch/hermes-agent) is logged in to, right inside the Hermes web dashboard.
 
-- **Limits tab:** one card per provider, with % left and reset times. Lowest first.
+- **Limits tab:** one card per provider, with % left and reset times. Lowest first. A login Hermes has marked rate-limited shows as "out of quota" with the time left.
 - **Usage tab:** sessions, tokens and estimated cost for 24h, 7d and 30d, from Hermes' own session history.
 - **Header pill:** the lowest % left, always visible. Click it to open the tab.
 - **`hermes credits`:** the same numbers in the terminal (`--json` for raw output).
