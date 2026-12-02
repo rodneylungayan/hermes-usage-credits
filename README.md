@@ -24,6 +24,27 @@ hermes dashboard
 
 On Windows, Hermes' home may be `%LOCALAPPDATA%\hermes` instead of `~/.hermes`. Put the folder in `<your Hermes home>\plugins\`. Open the dashboard and look for **Credits** in the menu.
 
+### Install it for every profile you use
+
+Plugins are per profile. `hermes plugins enable` only affects the profile it runs in, and each profile has its own `plugins` folder. If the page shows `404 {"detail":"Plugin not found"}`, the profile the app or dashboard is running as doesn't have the plugin. Run both commands for that profile:
+
+```bash
+hermes --profile <name> plugins install rodneylungayan/hermes-usage-credits
+hermes --profile <name> plugins enable hermes-usage-credits
+```
+
+To see which profile Hermes Desktop is using, look in `desktop.log` for `primary=local/<name>`.
+
+Limits also differ by profile, because each profile has its own logins. A provider with two logins in one profile shows as `unverified` with no numbers, while the same provider can show numbers in another profile that has one login.
+
+### Desktop app
+
+The Hermes Desktop page ships in the same repo. After installing:
+
+1. Restart the gateway so it loads the plugin: `hermes gateway restart`.
+2. Open Hermes Desktop, press `Ctrl+K` and run **Reload desktop plugins** (or restart the app).
+3. Turn on **Usage Credits** in Capabilities → Plugins. A **Credits** row and a "% left" chip appear.
+
 ## Rules it follows
 
 1. **No guessing.** A number is shown only if it can be tied to the account. `hermes usage` reports per provider, not per saved login. If a provider has more than one login, the card shows a warning and **no numbers**.
