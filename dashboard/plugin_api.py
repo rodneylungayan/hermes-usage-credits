@@ -263,7 +263,8 @@ def demo_credits() -> dict[str, Any]:
         {"provider": "nous", "status": STATUS_UNVERIFIED, "plan": None, "credentials": 2, "windows": [], "notes": [],
          "reason": "Hermes has 2 logins for this provider, and its usage command does not say which one the numbers belong to. Numbers hidden."},
         {"provider": "xai-oauth", "status": STATUS_UNSUPPORTED, "plan": None, "credentials": 1, "windows": [], "notes": [],
-         "reason": "Hermes has no limit data for this provider (not supported, or the login can't read it)."},
+         "reason": "Hermes gave no limit data for this provider. It may not support it, or the read failed. Check with: hermes usage --provider xai-oauth"},
+        build_limited_card("zai", "1h 20m"),
     ]
     return {"source": "demo", "fetchedAt": now, "authOk": True, "cards": sort_cards(cards)}
 
