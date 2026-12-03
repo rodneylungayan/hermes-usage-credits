@@ -45,6 +45,13 @@
     return names[id] || id;
   }
 
+  // The email when Hermes knows it, else "Login 2". Only shown when a provider has several logins
+  // or an email is known; a single anonymous login stays unlabelled.
+  function accountText(c) {
+    if (c.account) return c.account;
+    return c.loginCount > 1 && c.loginLabel ? c.loginLabel : "";
+  }
+
   function lowestLeft(cards) {
     var best = null;
     (cards || []).forEach(function (c) {
@@ -70,7 +77,7 @@
     };
   }
 
-  var exported = { hermesSummary: hermesSummary, tone: tone, formatReset: formatReset, formatTokens: formatTokens, formatCost: formatCost, lowestLeft: lowestLeft, providerLabel: providerLabel };
+  var exported = { accountText: accountText, hermesSummary: hermesSummary, tone: tone, formatReset: formatReset, formatTokens: formatTokens, formatCost: formatCost, lowestLeft: lowestLeft, providerLabel: providerLabel };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
 
   var SDK = typeof window !== "undefined" ? window.__HERMES_PLUGIN_SDK__ : null;
@@ -116,7 +123,7 @@
     if (!s) return null;
     return h("div", { className: "huc-hermes" },
       h("div", { className: "huc-row-top" },
-        h("span", { className: "huc-label" }, "Used by Hermes · 7 days"),
+        h("span", { className: "huc-label" }, "Used by Hermes · 7 days" + (props.card.hermesScope === "provider" ? " · all logins on this provider" : "")),
         h("span", { className: "huc-hint" }, s.empty ? "none recorded" : "")),
       h("div", { className: "huc-track" },
         h("div", { className: "huc-fill huc-bg-hermes", style: { width: s.barPct + "%" } })),
@@ -129,7 +136,9 @@
     var c = props.card;
     return h("div", { className: "huc-card" },
       h("div", { className: "huc-card-head" },
-        h("span", { className: "huc-title" }, providerLabel(c.provider)),
+        h("div", { className: "huc-who" },
+          h("span", { className: "huc-title" }, providerLabel(c.provider)),
+          accountText(c) ? h("span", { className: "huc-account" }, accountText(c)) : null),
         c.plan ? h("span", { className: "huc-plan" }, c.plan) : null),
       c.status === "ok"
         ? c.windows.map(function (w, i) { return h(Bar, { key: i, w: w }); })
@@ -152,7 +161,7 @@
       d && d.authOk === false ? h("div", { className: "huc-warn huc-warn-error" }, "Could not read the Hermes login list. Run `hermes auth list` to check.") : null,
       !d && state.loading ? h("div", { className: "huc-hint" }, "Asking each provider. This takes about 10 to 15 seconds the first time.") : null,
       d && d.cards && d.cards.length === 0 && d.authOk ? h("div", { className: "huc-hint" }, "No logins found. Add one with `hermes auth add`.") : null,
-      h("div", { className: "huc-grid" }, ((d && d.cards) || []).map(function (c) { return h(Card, { key: c.provider, card: c, hermesOk: !d || d.hermesUsageOk !== false }); })));
+      h("div", { className: "huc-grid" }, ((d && d.cards) || []).map(function (c) { return h(Card, { key: c.cardId || c.provider, card: c, hermesOk: !d || d.hermesUsageOk !== false }); })));
   }
 
   function Usage() {

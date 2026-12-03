@@ -31,7 +31,7 @@ from fastapi import APIRouter
 
 router = APIRouter()
 
-USAGE_TIMEOUT_S = 30
+USAGE_TIMEOUT_S = 90  # `hermes` is slow to start on some machines (16 to 87 s seen for `auth list`)
 CACHE_TTL_S = 60
 STATUS_OK = "ok"
 STATUS_UNSUPPORTED = "unsupported"
@@ -126,9 +126,34 @@ def _clean_text(value: Any, limit: int = 200) -> Optional[str]:
     return text[:limit]
 
 
-def build_card(provider: str, credentials: int, code: int, stdout: str) -> dict[str, Any]:
+# Why a provider shows no "% left", in plain words (same wording as opencode-credits).
+NO_LIMIT_REASONS = {
+    "xai-oauth": (
+        "xAI's billing API only reports prepaid API credits, not a Grok subscription's "
+        "allowance, so % left can't be read for a subscription."
+    ),
+}
+NO_LIMIT_REASONS["xai"] = NO_LIMIT_REASONS["xai-oauth"]
+
+
+def no_limit_reason(provider: str) -> str:
+    return NO_LIMIT_REASONS.get(provider) or (
+        "Hermes gave no limit data for this provider. It may not support it, or the "
+        f"read failed. Check with: hermes usage --provider {provider}"
+    )
+
+
+def build_card(
+    provider: str, credentials: int, code: int, stdout: str,
+    *, account: Optional[str] = None, card_id: Optional[str] = None,
+    login_label: Optional[str] = None, login_count: int = 1,
+) -> dict[str, Any]:
     card: dict[str, Any] = {
         "provider": provider,
+        "cardId": card_id or provider,
+        "account": account,          # an email, when one is known for this login
+        "loginLabel": login_label,   # "Login 2" when no email is known
+        "loginCount": login_count,   # how many logins Hermes holds for this provider
         "status": STATUS_ERROR,
         "plan": None,
         "windows": [],
@@ -148,10 +173,7 @@ def build_card(provider: str, credentials: int, code: int, stdout: str) -> dict[
         return card
     if code != 0:
         card["status"] = STATUS_UNSUPPORTED
-        card["reason"] = (
-            "Hermes gave no limit data for this provider. It may not support it, or the "
-            f"read failed. Check with: hermes usage --provider {provider}"
-        )
+        card["reason"] = no_limit_reason(provider)
         return card
     try:
         data = json.loads(stdout)
@@ -187,13 +209,12 @@ def build_card(provider: str, credentials: int, code: int, stdout: str) -> dict[
     return card
 
 
-def build_limited_card(provider: str, left: Optional[str]) -> dict[str, Any]:
+def build_limited_card(provider: str, left: Optional[str], **who: Any) -> dict[str, Any]:
     back = f" It should be back in about {left}." if left else ""
-    return {
-        "provider": provider, "status": STATUS_LIMITED, "plan": None, "windows": [], "notes": [],
-        "credentials": 1,
-        "reason": "Out of quota right now: Hermes marked this login as rate-limited (usage limit reached)." + back,
-    }
+    card = build_card(provider, 1, 1, "", **who)
+    card["status"] = STATUS_LIMITED
+    card["reason"] = "Out of quota right now: Hermes marked this login as rate-limited (usage limit reached)." + back
+    return card
 
 
 def _lowest(card: dict[str, Any]) -> float:
@@ -206,7 +227,7 @@ def _lowest(card: dict[str, Any]) -> float:
 
 def sort_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Lowest % left first; providers without numbers go last, by name."""
-    return sorted(cards, key=lambda c: (_lowest(c), c["provider"]))
+    return sorted(cards, key=lambda c: (_lowest(c), c["provider"], c.get("cardId", "")))
 
 
 # ---------------------------------------------------------------- credits
@@ -244,6 +265,8 @@ def attach_hermes_usage(cards: list[dict[str, Any]], rows: list[dict[str, Any]],
     usage = hermes_usage_by_provider(rows, now)
     for c in cards:
         c["hermes"] = {}
+        # Hermes records use per provider, not per login, so with several logins it is shared.
+        c["hermesScope"] = "provider" if c.get("loginCount", 1) > 1 else "login"
         for label, block in usage.items():
             mine = block["providers"].get(c["provider"], {"sessions": 0, "tokens": 0, "costUsd": 0.0})
             total = block["totalTokens"]
@@ -253,31 +276,244 @@ def attach_hermes_usage(cards: list[dict[str, Any]], rows: list[dict[str, Any]],
             }
 
 
-def collect_credits(runner: Runner = run_hermes, read_rows: Callable[[], list[dict[str, Any]]] = None) -> dict[str, Any]:
-    """Blocking. Run it in a worker thread."""
-    read_rows = read_rows or read_session_rows
-    code, text = runner(["auth", "list"], USAGE_TIMEOUT_S)
-    providers = parse_auth_list(text) if code == 0 else {}
-    limited = parse_auth_limited(text) if code == 0 else {}
-    cards: list[dict[str, Any]] = []
-    todo = {p: n for p, n in providers.items() if n == 1 and p not in limited}
-    for p, n in providers.items():
-        if n != 1:
-            cards.append(build_card(p, n, 0, ""))
-        elif p in limited:
-            cards.append(build_limited_card(p, limited[p]))
-    # Parallel fetch: each call takes several seconds.
+# ---------------------------------------------------------------- several logins on one provider
+#
+# `hermes usage` answers per provider, so with two logins it can't say which one a number
+# belongs to. For those providers the backend reads each login on its own, with Hermes' own
+# read-only per-credential reader (agent.account_usage.fetch_account_usage). The token is used
+# inside that call only. It is never put on a card, in a log or in a response.
+
+def _jwt_email(token: Any) -> Optional[str]:
+    """The email claim of a JWT, unverified. Only the email is returned, never the token."""
+    import base64
+
+    if not isinstance(token, str) or token.count(".") < 2:
+        return None
+    try:
+        body = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except Exception:
+        return None
+    if not isinstance(claims, dict):
+        return None
+    profile = claims.get("https://api.openai.com/profile")
+    for value in (claims.get("email"), profile.get("email") if isinstance(profile, dict) else None):
+        if isinstance(value, str) and "@" in value:
+            return value.strip()[:120]
+    return None
+
+
+def claude_code_email() -> Optional[str]:
+    """The account Claude Code is signed in as (`claude auth status --json`), if it is installed."""
+    exe = shutil.which("claude")
+    if not exe:
+        return None
+    try:
+        proc = subprocess.run(
+            [exe, "auth", "status", "--json"], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=10, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        email = json.loads(proc.stdout or "{}").get("email")
+    except (OSError, ValueError, subprocess.TimeoutExpired, AttributeError):
+        return None
+    return email.strip()[:120] if isinstance(email, str) and "@" in email else None
+
+
+def _epoch(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return _parse_iso(value)
+
+
+def _left_text(reset_epoch: Optional[float], now: float) -> Optional[str]:
+    if reset_epoch is None or reset_epoch <= now:
+        return None
+    minutes = int((reset_epoch - now) // 60)
+    h, m = divmod(max(1, minutes), 60)
+    return f"{h // 24}d {h % 24}h" if h >= 48 else (f"{h}h {m}m" if h else f"{m}m")
+
+
+def read_pool_logins(providers: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Each login Hermes holds for these providers. `_token` stays inside this process."""
+    from agent.credential_pool import load_pool
+
+    claude_email: list[Optional[str]] = []
+    out: dict[str, list[dict[str, Any]]] = {}
+    for provider in providers:
+        logins = []
+        for index, entry in enumerate(load_pool(provider).entries(), start=1):
+            label = getattr(entry, "label", "") or ""
+            email = label.strip()[:120] if "@" in label else _jwt_email(getattr(entry, "access_token", None))
+            if not email and provider == "anthropic" and getattr(entry, "source", "") == "claude_code":
+                if not claude_email:
+                    claude_email.append(claude_code_email())
+                email = claude_email[0]
+            logins.append({
+                "id": str(entry.id), "index": index, "email": email, "source": str(entry.source),
+                "status": getattr(entry, "last_status", None),
+                "resetAt": getattr(entry, "last_error_reset_at", None),
+                "base_url": getattr(entry, "base_url", None),
+                "_token": getattr(entry, "runtime_api_key", "") or "",
+            })
+        out[provider] = logins
+    return out
+
+
+def fetch_login_usage(provider: str, login: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """One login's limits as the same JSON shape `hermes usage --json` prints, or None."""
+    from agent.account_usage import fetch_account_usage
+
+    if not login.get("_token"):
+        return None
+    snap = fetch_account_usage(
+        provider, base_url=login.get("base_url"), api_key=login["_token"],
+        read_only=True, identity_id=login["id"],
+    )
+    if snap is None:
+        return None
+    return {
+        "plan": snap.plan,
+        "unavailable_reason": snap.unavailable_reason,
+        "details": list(snap.details),
+        "windows": [
+            {"label": w.label, "used_percent": w.used_percent, "detail": w.detail,
+             "resets_at": w.reset_at.isoformat() if w.reset_at else None}
+            for w in snap.windows
+        ],
+    }
+
+
+_SOURCE_HINTS = (
+    ("claude_code", "Claude Code login"),
+    ("hermes_pkce", "Hermes login"),
+    ("loopback_pkce", "browser login"),
+    ("device_code", "device login"),
+    ("env:", "environment key"),
+)
+
+
+def source_hint(source: Any) -> str:
+    """A plain word for how a login was added. Never the raw source string."""
+    text = str(source or "")
+    return next((word for key, word in _SOURCE_HINTS if key in text), "manual login")
+
+
+def flag_identical_logins(cards: list[dict[str, Any]]) -> None:
+    """Two logins of one provider that return exactly the same limits are probably one account.
+
+    Each login is read with its own token, so the numbers are right for each. But identical
+    windows and reset times mean the page is showing the same account twice, and says so.
+    """
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for c in cards:
+        if c["status"] == STATUS_OK and c["windows"] and c.get("loginCount", 1) > 1:
+            sig = (c["provider"], tuple((w["label"], w["pctLeft"], round((w["resetsAt"] or 0) / 60)) for w in c["windows"]))
+            groups.setdefault(sig, []).append(c)
+    for same in groups.values():
+        if len(same) < 2:
+            continue
+        for c in same:
+            others = [o.get("account") or o.get("loginLabel") or "the other login" for o in same if o is not c]
+            c["notes"] = [*c["notes"], f"Same limits as {', '.join(others)}. These logins are probably the same account."][:4]
+
+
+def login_card(provider: str, login: dict[str, Any], count: int, fetch_usage: Callable, now: float) -> dict[str, Any]:
+    email = login.get("email")
+    who = {
+        "account": email, "card_id": f"{provider}:{login['id']}", "login_count": count,
+        "login_label": None if email else f"Login {login['index']} · {source_hint(login.get('source'))}",
+    }
+    reset = _epoch(login.get("resetAt"))
+    if login.get("status") == "dead":
+        card = build_card(provider, 1, 1, "", **who)
+        card["status"] = STATUS_ERROR
+        card["reason"] = f"Hermes marked this login as signed out. Sign in again with: hermes auth add {provider}"
+        return card
+    if login.get("status") == "exhausted" and (reset is None or reset > now):
+        return build_limited_card(provider, _left_text(reset, now), **who)
+    try:
+        data = fetch_usage(provider, login)
+    except Exception:
+        return build_card(provider, 1, -1, "", **who)
+    if data is None:
+        return build_card(provider, 1, 1, "", **who)
+    return build_card(provider, 1, 0, json.dumps(data), **who)
+
+
+def read_pool_inventory() -> dict[str, list[dict[str, Any]]]:
+    """Every login Hermes holds, by provider, read in-process (no slow `hermes auth list`)."""
+    from agent.credential_pool import read_credential_pool
+
+    pool = read_credential_pool(None)
+    return read_pool_logins(sorted(k for k, v in pool.items() if isinstance(v, list) and v))
+
+
+def collect_credits(
+    runner: Runner = run_hermes,
+    read_rows: Optional[Callable[[], list[dict[str, Any]]]] = None,
+    read_inventory: Optional[Callable[[], dict[str, list[dict[str, Any]]]]] = None,
+    fetch_usage: Optional[Callable[[str, dict[str, Any]], Optional[dict[str, Any]]]] = None,
+) -> dict[str, Any]:
+    """Blocking. Run it in a worker thread.
+
+    Preferred path: read the login inventory in-process. A provider with one login is read with
+    `hermes usage` (it refreshes an expired token); a provider with several is read login by
+    login. If Hermes' internals can't be imported (older Hermes), fall back to the CLI only:
+    `hermes auth list` for the counts, and a provider with several logins shows no numbers.
+    """
     from concurrent.futures import ThreadPoolExecutor
 
-    if todo:
-        with ThreadPoolExecutor(max_workers=min(8, len(todo))) as pool:
-            futures = {
-                p: pool.submit(runner, ["usage", "--provider", p, "--json"], USAGE_TIMEOUT_S)
-                for p in todo
-            }
-            for p, fut in futures.items():
-                c, out = fut.result()
-                cards.append(build_card(p, todo[p], c, out))
+    read_rows = read_rows or read_session_rows
+    read_inventory = read_inventory or read_pool_inventory
+    fetch_usage = fetch_usage or fetch_login_usage
+    now = time.time()
+    cards: list[dict[str, Any]] = []
+    jobs: list[Callable[[], dict[str, Any]]] = []
+
+    def cli_card(p: str, n: int, **who: Any) -> dict[str, Any]:
+        c, out = runner(["usage", "--provider", p, "--json"], USAGE_TIMEOUT_S)
+        return build_card(p, n, c, out, **who)
+
+    try:
+        inventory: Optional[dict[str, list[dict[str, Any]]]] = read_inventory()
+    except Exception:
+        inventory = None
+
+    if inventory is not None:
+        auth_ok = True
+        for p, own in inventory.items():
+            if len(own) > 1:
+                jobs += [lambda p=p, lg=lg, k=len(own): login_card(p, lg, k, fetch_usage, now) for lg in own]
+            elif len(own) == 1:
+                lg = own[0]
+                reset = _epoch(lg.get("resetAt"))
+                who = {"account": lg.get("email")}
+                if lg.get("status") == "exhausted" and (reset is None or reset > now):
+                    cards.append(build_limited_card(p, _left_text(reset, now), **who))
+                elif lg.get("status") == "dead":
+                    cards.append(login_card(p, lg, 1, fetch_usage, now))
+                else:
+                    jobs.append(lambda p=p, who=who: cli_card(p, 1, **who))
+    else:
+        code, text = runner(["auth", "list"], USAGE_TIMEOUT_S)
+        auth_ok = code == 0
+        providers = parse_auth_list(text) if auth_ok else {}
+        limited = parse_auth_limited(text) if auth_ok else {}
+        for p, n in providers.items():
+            if n > 1:  # can't read each login: never show numbers we can't tie to one
+                cards.append(build_card(p, n, 0, ""))
+            elif p in limited:
+                cards.append(build_limited_card(p, limited[p]))
+            else:
+                jobs.append(lambda p=p, n=n: cli_card(p, n))
+    # Parallel: each provider call takes several seconds.
+    if jobs:
+        with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
+            cards += [f.result() for f in [pool.submit(j) for j in jobs]]
+    flag_identical_logins(cards)
     try:
         rows = read_rows()
         hermes_ok = True
@@ -287,7 +523,7 @@ def collect_credits(runner: Runner = run_hermes, read_rows: Callable[[], list[di
     return {
         "source": "hermes",
         "fetchedAt": time.time(),
-        "authOk": code == 0,
+        "authOk": auth_ok,
         "hermesUsageOk": hermes_ok,
         "cards": sort_cards(cards),
     }
@@ -295,22 +531,26 @@ def collect_credits(runner: Runner = run_hermes, read_rows: Callable[[], list[di
 
 def demo_credits() -> dict[str, Any]:
     now = time.time()
+
+    def ok(provider: str, windows: list, plan: Optional[str] = None, notes: tuple = (), **who: Any) -> dict[str, Any]:
+        data = {"plan": plan, "details": list(notes), "unavailable_reason": None, "windows": [
+            {"label": label, "used_percent": 100.0 - left, "detail": None,
+             "resets_at": datetime.fromtimestamp(now + secs, tz=timezone.utc).isoformat() if secs else None}
+            for label, left, secs in windows]}
+        return build_card(provider, 1, 0, json.dumps(data), **who)
+
+    # Made-up accounts on example.com. Nothing here is a real login.
     cards = [
-        {"provider": "anthropic", "status": STATUS_OK, "plan": "Max", "credentials": 1, "reason": None,
-         "notes": [], "windows": [
-             {"label": "Current session", "pctLeft": 12.0, "resetsAt": now + 3000, "detail": None},
-             {"label": "Current week", "pctLeft": 58.0, "resetsAt": now + 4 * 86400, "detail": None}]},
-        {"provider": "openai-codex", "status": STATUS_OK, "plan": "Plus", "credentials": 1, "reason": None,
-         "notes": ["You have 2 resets banked."], "windows": [
-             {"label": "Session", "pctLeft": 64.0, "resetsAt": now + 11000, "detail": None},
-             {"label": "Weekly", "pctLeft": 72.0, "resetsAt": now + 5 * 86400, "detail": None}]},
-        {"provider": "openrouter", "status": STATUS_OK, "plan": None, "credentials": 1, "reason": None,
-         "notes": [], "windows": [{"label": "Credits", "pctLeft": 91.0, "resetsAt": None, "detail": None}]},
-        {"provider": "nous", "status": STATUS_UNVERIFIED, "plan": None, "credentials": 2, "windows": [], "notes": [],
-         "reason": "Hermes has 2 logins for this provider, and its usage command does not say which one the numbers belong to. Numbers hidden."},
-        {"provider": "xai-oauth", "status": STATUS_UNSUPPORTED, "plan": None, "credentials": 1, "windows": [], "notes": [],
-         "reason": "Hermes gave no limit data for this provider. It may not support it, or the read failed. Check with: hermes usage --provider xai-oauth"},
-        build_limited_card("zai", "1h 20m"),
+        ok("anthropic", [("Current session", 12, 3000), ("Current week", 58, 4 * 86400)], "Max",
+           account="work@example.com", card_id="anthropic:a1", login_count=2),
+        ok("anthropic", [("Current session", 71, 14000), ("Current week", 84, 5 * 86400)], "Pro",
+           account="personal@example.com", card_id="anthropic:a2", login_count=2),
+        ok("openai-codex", [("Session", 64, 11000), ("Weekly", 72, 5 * 86400)], "Plus", ("You have 2 resets banked.",),
+           account="team@example.com", card_id="openai-codex:c1", login_count=2),
+        build_limited_card("openai-codex", "1h 20m", account="second@example.com", card_id="openai-codex:c2", login_count=2),
+        ok("openrouter", [("Credits", 91, None)]),
+        build_card("nous", 2, 0, ""),
+        build_card("xai-oauth", 1, 1, ""),
     ]
     attach_hermes_usage(cards, _demo_rows(30, now), now)
     return {"source": "demo", "fetchedAt": now, "authOk": True, "hermesUsageOk": True, "cards": sort_cards(cards)}

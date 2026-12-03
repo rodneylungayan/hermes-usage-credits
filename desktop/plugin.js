@@ -33,6 +33,12 @@ function resetText(resetsAt) {
 
 const tokens = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n))
 
+// The email when Hermes knows it, else "Login 2". A single anonymous login stays unlabelled.
+function accountText(c) {
+  if (c.account) return c.account
+  return c.loginCount > 1 && c.loginLabel ? c.loginLabel : ''
+}
+
 function lowestLeft(cards) {
   let best = null
   for (const c of cards || []) {
@@ -107,7 +113,7 @@ function HermesUse({ c, ok }) {
     children: [
       jsxs('div', {
         style: { display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem' },
-        children: [jsx('span', { style: { color: 'var(--ui-text-secondary)' }, children: 'Used by Hermes · 7 days' }), s.empty ? jsx('span', { style: S.muted, children: 'none recorded' }) : null]
+        children: [jsx('span', { style: { color: 'var(--ui-text-secondary)' }, children: `Used by Hermes · 7 days${c.hermesScope === 'provider' ? ' · all logins on this provider' : ''}` }), s.empty ? jsx('span', { style: S.muted, children: 'none recorded' }) : null]
       }),
       jsx('div', {
         style: { height: 8, borderRadius: 999, background: 'var(--ui-stroke-secondary)', overflow: 'hidden' },
@@ -127,9 +133,15 @@ function Card({ c, hermesOk }) {
     style: S.box,
     children: [
       jsxs('div', {
-        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+        style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
         children: [
-          jsx('span', { style: { fontWeight: 600 }, children: label(c.provider) }),
+          jsxs('div', {
+            style: { display: 'flex', flexDirection: 'column', minWidth: 0 },
+            children: [
+              jsx('span', { style: { fontWeight: 600 }, children: label(c.provider) }),
+              accountText(c) ? jsx('span', { style: { ...S.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: accountText(c) }) : null
+            ]
+          }),
           c.plan ? jsx('span', { style: S.muted, children: c.plan }) : null
         ]
       }),
@@ -180,7 +192,7 @@ function Limits({ ctx }) {
       d && d.authOk === false ? jsx('div', { style: { color: COLORS.low }, children: 'Could not read the Hermes login list. Run `hermes auth list` to check.' }) : null,
       jsx('div', {
         style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 },
-        children: ((d && d.cards) || []).map(c => jsx(Card, { c, hermesOk: !d || d.hermesUsageOk !== false }, c.provider))
+        children: ((d && d.cards) || []).map(c => jsx(Card, { c, hermesOk: !d || d.hermesUsageOk !== false }, c.cardId || c.provider))
       })
     ]
   })

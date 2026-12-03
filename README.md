@@ -2,7 +2,8 @@
 
 See how much is left on each AI account your [Hermes Agent](https://github.com/NousResearch/hermes-agent) is logged in to, right inside the Hermes web dashboard.
 
-- **Limits tab:** one card per provider, with % left and reset times. Lowest first. A login Hermes has marked rate-limited shows as "out of quota" with the time left.
+- **Limits tab:** one card per login, with the account email, % left and reset times. Lowest first.
+- **Used by Hermes:** on every card, a bar and totals from Hermes' own session history. This is also what a provider with no limit data (Grok) shows. A login Hermes has marked rate-limited shows as "out of quota" with the time left.
 - **Usage tab:** sessions, tokens and estimated cost for 24h, 7d and 30d, from Hermes' own session history.
 - **Header pill:** the lowest % left, always visible. Click it to open the tab.
 - **`hermes credits`:** the same numbers in the terminal (`--json` for raw output).
@@ -47,15 +48,22 @@ The Hermes Desktop page ships in the same repo. After installing:
 
 ## Rules it follows
 
-1. **No guessing.** A number is shown only if it can be tied to the account. `hermes usage` reports per provider, not per saved login. If a provider has more than one login, the card shows a warning and **no numbers**.
-2. **Credentials stay inside Hermes.** The backend runs Hermes' own `hermes usage` command. The browser only gets numbers. Login labels (which can be email addresses) are never sent.
-3. **Say why when there is nothing.** Each card has a status: `ok`, `unsupported`, `unverified` or `error`, with a plain reason.
+1. **No guessing.** A number is shown only if it can be tied to the account. `hermes usage` reports per provider, not per saved login, so a provider with **one** login is read with `hermes usage`. A provider with **several** logins is read **login by login** with Hermes' own read-only per-login reader, and each login gets its own card. If Hermes can't read the logins one by one (an older Hermes), the card shows a warning and **no numbers**.
+2. **One card per login, with the email.** Two logins on one provider, such as a work and a personal account, each get a card with their own bars. The email comes from the login itself (an email label, or the email inside a Codex token, or `claude auth status` for the Claude Code login). If no email is known the card says how the login was added, for example "Login 1 · Hermes login". If two logins return exactly the same limits, both cards say they are probably the same account.
+3. **Credentials stay inside Hermes.** Tokens are used inside the backend and are never returned, logged or sent to the browser. The page only gets numbers and the account email.
+4. **Say why when there is nothing.** Each card has a status: `ok`, `limited` (Hermes marked the login out of quota), `unsupported`, `unverified` or `error`, with a plain reason. Providers with no limit data still show what Hermes itself used.
+
+### Grok / xAI
+
+xAI's billing API only reports prepaid API credits, not a Grok subscription's allowance, and Hermes has no xAI limit reader. So a Grok card says "% left can't be read" and shows **Used by Hermes**: a bar of Hermes' own recorded use of that provider (a share of everything Hermes used in 7 days, plus 30-day totals). It is recorded use, never an account limit.
 
 ## How it works
 
 ```
-Browser tab  ->  /api/plugins/hermes-usage-credits/credits  ->  hermes auth list
-                                                              ->  hermes usage --provider X --json   (in parallel, 30 s timeout)
+Browser tab  ->  /api/plugins/hermes-usage-credits/credits  ->  login inventory, read in-process (fast)
+                                                              ->  one login:   hermes usage --provider X --json
+                                                              ->  2+ logins:   Hermes' per-login reader, one call each
+                                                              (all in parallel; falls back to `hermes auth list` on older Hermes)
              ->  /api/plugins/hermes-usage-credits/usage    ->  Hermes session history (read-only)
 ```
 
@@ -65,7 +73,9 @@ Browser tab  ->  /api/plugins/hermes-usage-credits/credits  ->  hermes auth list
 
 ## Limits to know about
 
-- Providers Hermes can't read limits for (for example some OAuth logins) show as `unsupported`.
+- Providers Hermes can't read limits for (Grok / xAI, and some OAuth logins) show as `unsupported`.
+- "Used by Hermes" is recorded per provider, not per login. With several logins on one provider the bar covers all of them and says so.
+- A per-login read never refreshes a token. If a login's token has expired and Hermes hasn't used it lately, its card can show an error until Hermes next uses it.
 - Usage covers the default Hermes profile.
 - Cost is Hermes' own estimate, not a bill.
 - This is a dashboard plugin. It does not add a native desktop page yet.

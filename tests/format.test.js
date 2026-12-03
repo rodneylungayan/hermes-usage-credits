@@ -25,6 +25,13 @@ test("formatTokens and formatCost", () => {
   assert.equal(f.formatCost(5.5624), "$5.56");
 });
 
+test("accountText: email first, then Login N only when there are several logins", () => {
+  assert.equal(f.accountText({ account: "a@example.com", loginCount: 2 }), "a@example.com");
+  assert.equal(f.accountText({ account: null, loginLabel: "Login 2", loginCount: 2 }), "Login 2");
+  assert.equal(f.accountText({ account: null, loginLabel: "Login 1", loginCount: 1 }), "");
+  assert.equal(f.accountText({ loginCount: 1 }), "");
+});
+
 test("hermesSummary", () => {
   assert.equal(f.hermesSummary(null), null);
   const none = { "7d": { tokens: 0, sessions: 0, costUsd: 0, sharePct: 0 }, "30d": { tokens: 0, sessions: 0, costUsd: 0, sharePct: 0 } };

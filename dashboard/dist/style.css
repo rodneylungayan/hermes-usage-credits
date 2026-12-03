@@ -9,7 +9,9 @@
 .huc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
 .huc-card { border: 1px solid var(--color-border); background: var(--color-card); color: var(--color-card-foreground); padding: 1rem; border-radius: var(--radius, .5rem); display: flex; flex-direction: column; gap: .75rem; }
 .huc-card-head { display: flex; justify-content: space-between; align-items: center; }
+.huc-who { display: flex; flex-direction: column; min-width: 0; }
 .huc-title { font-weight: 600; }
+.huc-account { font-size: .75rem; color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .huc-plan { font-size: .7rem; padding: .1rem .5rem; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-muted-foreground); }
 .huc-row-top { display: flex; justify-content: space-between; font-size: .85rem; margin-bottom: .25rem; }
 .huc-label { color: var(--color-muted-foreground); }

@@ -41,7 +41,8 @@ def render(data: dict) -> str:
     if not data["cards"]:
         return "No logins found. Add one with `hermes auth add`."
     for c in data["cards"]:
-        head = c["provider"] + (f" ({c['plan']})" if c.get("plan") else "")
+        who = c.get("account") or (c.get("loginLabel") if c.get("loginCount", 1) > 1 else None)
+        head = c["provider"] + (f" - {who}" if who else "") + (f" ({c['plan']})" if c.get("plan") else "")
         lines.append(head)
         if c["status"] == "ok":
             for w in c["windows"]:
